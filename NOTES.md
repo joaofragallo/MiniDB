@@ -1,4 +1,4 @@
-# NOTES.md — M1, M2 e M3
+# NOTES.md — M1, M2, M3 e M4
 
 ## Linguagem
 
@@ -161,3 +161,25 @@ Os testes reproduzem os dois exercícios do slide, conferem divisões em vários
 níveis, folhas na mesma profundidade, separadores, busca ausente, duplicatas,
 intervalos, RIDs do M1 e reabertura. Também exercitam o limite real de 340
 chaves e a expulsão de páginas com cache de uma página.
+
+## M4 — SQL e catálogo persistente
+
+O M4 reaproveita `Esquema`, `Pagina`, `Arquivo` e `Cache`. `Esquema` agora
+aceita também as tuplas `(nome, "INT", 4)` e `(nome, "CHAR", n)`. A página
+calcula a capacidade pelo tamanho do esquema. Os formatos e as chamadas
+anteriores continuam disponíveis para os exemplos e testes do M1 ao M3.
+
+As novas etapas ficam em `sql.py` (tokenizador e parser), `catalogo.py`
+(catálogo e páginas de cada tabela) e `banco.py` (semântica, execução e laço
+de entrada). A execução começa com `python minidb.py escola.db`.
+
+O catálogo ocupa a página 1; seus registros de 236 bytes descrevem as
+tabelas. O campo reservado do cabeçalho encadeia páginas quando uma tabela
+ou o catálogo enche. Isso permite usar o cache existente, inclusive com
+capacidade de uma página, sem presumir que páginas da mesma tabela sejam
+contíguas. Os testes anteriores continuam cobrindo os formatos do M1/M2 e
+o índice do M3; os novos testes conferem o SQL e a persistência em outro
+processo.
+
+A especificação, os exemplos, os limites e a organização completa estão em
+[docs/M4.md](docs/M4.md).

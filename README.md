@@ -9,6 +9,7 @@ Projeto da disciplina de Banco de Dados II. O M1 implementa o armazenamento de
 registros de tamanho fixo em um arquivo dividido em páginas.
 O M2 acrescenta um cache de páginas em memória.
 O M3 acrescenta um índice B+ em `arvore_bmais.py`.
+O M4 acrescenta SQL pela entrada padrão e um catálogo persistente de tabelas.
 
 ## O que foi implementado
 
@@ -50,6 +51,45 @@ Cada registro possui dois inteiros de 4 bytes: `id` e `matricula`. O RID é o pa
 ```
 
 ## Execução
+
+### M4 — SQL e catálogo
+
+Use um arquivo novo para o M4, pois a página 1 passa a guardar o catálogo:
+
+```bash
+python minidb.py escola.db
+```
+
+Digite um comando por linha, com ponto e vírgula opcional:
+
+```sql
+CREATE TABLE aluno (id INT, matricula INT, nome CHAR(20));
+INSERT INTO aluno VALUES (1, 20260001, 'Ana');
+INSERT INTO aluno VALUES (2, 20260002, 'Bruno');
+SELECT * FROM aluno;
+```
+
+```text
+OK
+OK 1
+OK 1
+1|20260001|Ana
+2|20260002|Bruno
+(2 linhas)
+```
+
+Encerre a entrada com EOF (`Ctrl+Z` e Enter no Windows; `Ctrl+D` no Linux).
+Ao executar o programa novamente com `escola.db`, basta enviar
+`SELECT * FROM aluno;`: esquema e registros são recuperados do disco.
+Erros léxicos, sintáticos e semânticos são identificados separadamente,
+e o programa continua lendo as próximas linhas.
+
+Também é possível selecionar colunas, como `SELECT nome, id FROM aluno;`.
+O parser reconhece `WHERE`, mas sua execução fica para o M5, conforme os
+slides; uma consulta com filtro recebe uma mensagem explícita.
+
+Consulte [a documentação do M4](docs/M4.md) para a gramática, o formato do
+catálogo, as decisões de implementação e os limites desta etapa.
 
 ### M3 — Índice B+
 

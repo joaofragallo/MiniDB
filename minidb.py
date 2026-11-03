@@ -20,21 +20,42 @@ class Esquema:
     def __init__(self, colunas):
         self.colunas = tuple(colunas)
         tipos = {"uint32": "I", "int32": "i"}
-        try:
-            formato = "".join(tipos[tipo] for _, tipo in self.colunas)
-        except KeyError as erro:
-            raise ValueError("Tipo de coluna não suportado") from erro
-
-        self.formato = "<" + formato
+        formatos = []
+        for coluna in self.colunas:
+            if len(coluna) == 2:
+                if coluna[1] not in tipos:
+                    raise ValueError("Tipo de coluna não suportado")
+                formatos.append(tipos[coluna[1]])
+            elif (len(coluna) != 3 or coluna[1] not in ("INT", "CHAR") or
+                  type(coluna[2]) is not int or
+                  not 0 < coluna[2] <= TAMANHO_PAGINA - TAMANHO_CABECALHO or
+                  (coluna[1] == "INT" and coluna[2] != 4)):
+                raise ValueError("Tipo ou tamanho de coluna inválido")
+            else:
+                formatos.append("i" if coluna[1] == "INT" else str(coluna[2]) + "s")
+        self.formato = "<" + "".join(formatos)
         self.tamanho = struct.calcsize(self.formato)
-        if self.tamanho != TAMANHO_REGISTRO:
-            raise ValueError("O registro precisa ter 8 bytes")
+        if not 0 < self.tamanho <= TAMANHO_PAGINA - TAMANHO_CABECALHO:
+            raise ValueError("O registro precisa caber em uma página")
 
     def serializa(self, *valores):
-        return struct.pack(self.formato, *valores)
+        if len(valores) != len(self.colunas):
+            raise TypeError("Quantidade de valores diferente das colunas")
+        convertidos = []
+        for coluna, valor in zip(self.colunas, valores):
+            if coluna[1] == "CHAR":
+                if not isinstance(valor, str) or "\0" in valor:
+                    raise ValueError("CHAR precisa ser texto sem byte zero")
+                valor = valor.encode("utf-8")
+                if len(valor) > coluna[2]:
+                    raise ValueError("Texto excede CHAR({})".format(coluna[2]))
+            convertidos.append(valor)
+        return struct.pack(self.formato, *convertidos)
 
     def desserializa(self, dados):
-        return struct.unpack(self.formato, dados)
+        valores = struct.unpack(self.formato, dados)
+        return tuple(valor.rstrip(b"\0").decode("utf-8") if coluna[1] == "CHAR"
+                     else valor for coluna, valor in zip(self.colunas, valores))
 
 
 ESQUEMA_ALUNO = Esquema((("id", "uint32"), ("matricula", "uint32")))
@@ -83,6 +104,7 @@ def le_pagina(caminho, numero_pagina):
 class Pagina:
     def __init__(self, dados=None, esquema=ESQUEMA_ALUNO, numero_pagina=None):
         self.esquema = esquema
+        self.quantidade_slots = (TAMANHO_PAGINA - TAMANHO_CABECALHO) // esquema.tamanho
 
         if dados is None:
             numero_pagina = 0 if numero_pagina is None else numero_pagina
@@ -95,7 +117,7 @@ class Pagina:
             raise ValueError("Dados inválidos para formar uma página")
 
         quantidade, tamanho, numero, reservado = CABECALHO_PAGINA.unpack_from(dados)
-        if quantidade > QUANTIDADE_SLOTS or tamanho != esquema.tamanho:
+        if quantidade > self.quantidade_slots or tamanho != esquema.tamanho:
             raise ValueError("Cabeçalho de página inválido")
         if numero_pagina is not None and numero != numero_pagina:
             raise ValueError("Número da página não confere")
@@ -109,15 +131,15 @@ class Pagina:
         self.numero_pagina = numero
         self.reservado = reservado
 
-    def grava_registro(self, slot, id_aluno, matricula):
-        if slot < 0 or slot >= QUANTIDADE_SLOTS:
+    def grava_registro(self, slot, *valores):
+        if slot < 0 or slot >= self.quantidade_slots:
             raise ValueError("Slot fora da página")
         if slot > self.quantidade_registros:
             raise ValueError("Os slots devem ser preenchidos em ordem")
 
-        inicio = TAMANHO_CABECALHO + slot * TAMANHO_REGISTRO
-        self.dados[inicio:inicio + TAMANHO_REGISTRO] = self.esquema.serializa(
-            id_aluno, matricula
+        inicio = TAMANHO_CABECALHO + slot * self.esquema.tamanho
+        self.dados[inicio:inicio + self.esquema.tamanho] = self.esquema.serializa(
+            *valores
         )
         self.quantidade_registros = max(self.quantidade_registros, slot + 1)
         CABECALHO_PAGINA.pack_into(
@@ -130,7 +152,7 @@ class Pagina:
         )
 
     def insere(self, registro):
-        if self.quantidade_registros == QUANTIDADE_SLOTS:
+        if self.quantidade_registros == self.quantidade_slots:
             raise ValueError("Página cheia")
         slot = self.quantidade_registros
         self.grava_registro(slot, *registro)
@@ -139,10 +161,15 @@ class Pagina:
     def le_registro(self, slot):
         if slot < 0 or slot >= self.quantidade_registros:
             raise ValueError("Slot não ocupado")
-        inicio = TAMANHO_CABECALHO + slot * TAMANHO_REGISTRO
+        inicio = TAMANHO_CABECALHO + slot * self.esquema.tamanho
         return self.esquema.desserializa(
-            self.dados[inicio:inicio + TAMANHO_REGISTRO]
+            self.dados[inicio:inicio + self.esquema.tamanho]
         )
+
+    def grava_proxima(self, numero):
+        """Usa os oito bytes reservados para encadear páginas da tabela."""
+        self.reservado = numero
+        struct.pack_into("<Q", self.dados, 8, numero)
 
     def como_bytes(self):
         return bytes(self.dados)
@@ -191,9 +218,9 @@ class Arquivo:
         if numero_pagina < 1 or numero_pagina >= self.quantidade_paginas:
             raise ValueError("Página de dados não alocada")
 
-    def aloca(self):
+    def aloca(self, esquema=ESQUEMA_ALUNO):
         numero = self.quantidade_paginas
-        pagina = Pagina(numero_pagina=numero)
+        pagina = Pagina(esquema=esquema, numero_pagina=numero)
         escreve_pagina(self.caminho, numero, pagina.como_bytes())
         self.quantidade_paginas += 1
         if self.primeira_pagina_livre == 0:
@@ -208,10 +235,17 @@ class Arquivo:
 
     def escreve_pagina(self, numero_pagina, dados):
         self._valida_pagina(numero_pagina)
-        pagina = Pagina(dados, numero_pagina=numero_pagina)
+        # O arquivo pode conter páginas de tabelas com esquemas diferentes.
+        if len(dados) != TAMANHO_PAGINA:
+            raise ValueError("A página precisa ter 4096 bytes")
+        quantidade, tamanho, numero, _ = CABECALHO_PAGINA.unpack_from(dados)
+        if (not 0 < tamanho <= TAMANHO_PAGINA - TAMANHO_CABECALHO or
+                quantidade > (TAMANHO_PAGINA - TAMANHO_CABECALHO) // tamanho or
+                numero != numero_pagina):
+            raise ValueError("Cabeçalho de página inválido")
         escreve_pagina(self.caminho, numero_pagina, dados)
 
-        if pagina.quantidade_registros < QUANTIDADE_SLOTS:
+        if quantidade < (TAMANHO_PAGINA - TAMANHO_CABECALHO) // tamanho:
             if self.primeira_pagina_livre == 0:
                 self.primeira_pagina_livre = numero_pagina
         elif self.primeira_pagina_livre == numero_pagina:
@@ -220,8 +254,8 @@ class Arquivo:
 
     def _procura_pagina_livre(self):
         for numero in range(1, self.quantidade_paginas):
-            pagina = Pagina(self.le_pagina(numero), numero_pagina=numero)
-            if pagina.quantidade_registros < QUANTIDADE_SLOTS:
+            quantidade, tamanho, _, _ = CABECALHO_PAGINA.unpack_from(self.le_pagina(numero))
+            if quantidade < (TAMANHO_PAGINA - TAMANHO_CABECALHO) // tamanho:
                 return numero
         return 0
 
@@ -332,3 +366,10 @@ class Cache:
                     yield (numero, slot), pagina.le_registro(slot)
             finally:
                 self.solta(numero)
+
+
+if __name__ == "__main__":
+    import sys
+    from banco import main
+
+    sys.exit(main())
