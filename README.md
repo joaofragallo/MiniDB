@@ -10,6 +10,7 @@ registros de tamanho fixo em um arquivo dividido em páginas.
 O M2 acrescenta um cache de páginas em memória.
 O M3 acrescenta um índice B+ em `arvore_bmais.py`.
 O M4 acrescenta SQL pela entrada padrão e um catálogo persistente de tabelas.
+A Avaliação 2 implementa o tópico 6: ordenação externa e agregação.
 
 ## O que foi implementado
 
@@ -91,6 +92,42 @@ slides; uma consulta com filtro recebe uma mensagem explícita.
 Consulte [a documentação do M4](docs/M4.md) para a gramática, o formato do
 catálogo, as decisões de implementação e os limites desta etapa.
 
+### Avaliação 2 — ordenação e agregação
+
+O `SELECT` agora aceita `ORDER BY` com uma ou mais colunas, em ordem `ASC`
+(padrão) ou `DESC`:
+
+```sql
+SELECT id, categoria, valor FROM venda ORDER BY valor DESC, id ASC;
+```
+
+A ordenação é externa. Os registros são divididos em lotes que cabem no limite
+de memória, cada lote vira uma run ordenada em arquivo temporário e as runs são
+mescladas por um heap. Se houver muitos arquivos, a mesclagem ocorre em várias
+rodadas. Os temporários são removidos ao terminar a consulta, inclusive em caso
+de erro.
+
+Também estão disponíveis `COUNT`, `SUM` e `GROUP BY`:
+
+```sql
+SELECT COUNT(*), SUM(valor) FROM venda;
+SELECT categoria, COUNT(*), SUM(valor)
+FROM venda
+GROUP BY categoria
+ORDER BY SUM(valor) DESC, COUNT(*) DESC;
+```
+
+`SUM` aceita apenas colunas `INT`. Uma coluna comum junto de uma agregação deve
+aparecer no `GROUP BY`. A implementação ordena externamente as linhas pelas
+chaves do grupo e consome um grupo por vez, sem manter um dicionário com todos
+os grupos em memória. O protocolo de saída continua sendo uma linha com campos
+separados por `|` e a contagem de linhas ao final.
+
+Consulte [a documentação da Avaliação 2](docs/AVALIACAO2.md) para a gramática,
+o algoritmo, as decisões de projeto, os limites e um roteiro da demonstração.
+Para estudar o código e treinar alterações durante a defesa, use o
+[guia de ensino](docs/ensino/README.md).
+
 ### M3 — Índice B+
 
 O índice guarda chaves `uint32` únicas e seus RIDs em um arquivo separado.
@@ -154,7 +191,7 @@ Faltas: 2
 Os testes são executados com:
 
 ```bash
-python -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -v
 ```
 
 O arquivo `dados.db` precisa ser removido ou renomeado caso tenha sido criado
