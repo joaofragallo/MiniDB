@@ -2,7 +2,8 @@
 
 
 PALAVRAS = {"CREATE", "TABLE", "INT", "CHAR", "INSERT", "INTO", "VALUES",
-            "SELECT", "FROM", "WHERE"}
+            "SELECT", "FROM", "WHERE", "ORDER", "BY", "ASC", "DESC",
+            "COUNT", "SUM", "GROUP"}
 
 
 class ErroLexico(ValueError):
@@ -112,14 +113,30 @@ class Parser:
         self.espera("SIMBOLO", ")")
         return {"op": "INSERT", "tabela": tabela, "valores": valores}
 
+    def expressao_select(self):
+        tipo, valor = self.olha()
+        if tipo == "NOME":
+            self.i += 1
+            return valor
+        if tipo == "PALAVRA" and valor in ("COUNT", "SUM"):
+            self.i += 1
+            self.espera("SIMBOLO", "(")
+            if valor == "COUNT" and self.aceita("SIMBOLO", "*"):
+                coluna = "*"
+            else:
+                coluna = self.espera("NOME")
+            self.espera("SIMBOLO", ")")
+            return valor, coluna
+        raise ErroSintatico("esperava coluna ou agregação, veio {!r}".format(valor))
+
     def select(self):
         self.espera("PALAVRA", "SELECT")
         if self.aceita("SIMBOLO", "*"):
             colunas = ["*"]
         else:
-            colunas = [self.espera("NOME")]
+            colunas = [self.expressao_select()]
             while self.aceita("SIMBOLO", ","):
-                colunas.append(self.espera("NOME"))
+                colunas.append(self.expressao_select())
         self.espera("PALAVRA", "FROM")
         tabela = self.espera("NOME")
         where = None
@@ -127,7 +144,33 @@ class Parser:
             coluna = self.espera("NOME")
             self.espera("SIMBOLO", "=")
             where = coluna, self.valor()
-        return {"op": "SELECT", "colunas": colunas, "tabela": tabela, "where": where}
+        group_by = None
+        if self.aceita("PALAVRA", "GROUP"):
+            self.espera("PALAVRA", "BY")
+            group_by = [self.espera("NOME")]
+            while self.aceita("SIMBOLO", ","):
+                group_by.append(self.espera("NOME"))
+        order_by = None
+        if self.aceita("PALAVRA", "ORDER"):
+            self.espera("PALAVRA", "BY")
+            order_by = []
+            while True:
+                expressao = self.expressao_select()
+                direcao = "ASC"
+                if self.aceita("PALAVRA", "ASC"):
+                    pass
+                elif self.aceita("PALAVRA", "DESC"):
+                    direcao = "DESC"
+                order_by.append((expressao, direcao))
+                if not self.aceita("SIMBOLO", ","):
+                    break
+        arvore = {"op": "SELECT", "colunas": colunas,
+                  "tabela": tabela, "where": where}
+        if group_by is not None:
+            arvore["group_by"] = group_by
+        if order_by is not None:
+            arvore["order_by"] = order_by
+        return arvore
 
     def comando(self):
         token = self.olha()
