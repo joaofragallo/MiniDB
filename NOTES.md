@@ -183,3 +183,38 @@ processo.
 
 A especificação, os exemplos, os limites e a organização completa estão em
 [docs/M4.md](docs/M4.md).
+
+## Avaliação 2 — tópico 6: ordenação e agregação
+
+O tópico escolhido pede `ORDER BY` com ordenação externa, além de `COUNT`,
+`SUM` e `GROUP BY`. A principal decisão foi fazer o agrupamento aproveitar a
+mesma ordenação externa usada pelo `ORDER BY`. Em vez de acumular todos os
+grupos em um dicionário, o programa ordena os registros pelas colunas do
+`GROUP BY`; valores iguais ficam consecutivos e podem ser contados e somados
+um grupo por vez. Assim, tanto a ordenação quanto o agrupamento têm uso de
+memória limitado independentemente do tamanho da tabela.
+
+`ordenacao.py` implementa duas fases. Na geração de runs, cada lote de
+registros é ordenado em memória e gravado como JSON Lines em um diretório
+temporário. Na mesclagem, um heap mantém somente o primeiro registro de cada
+run. A quantidade de runs abertas ao mesmo tempo também é limitada; quando
+necessário, a mesclagem ocorre em várias rodadas. O diretório temporário é
+gerenciado por `TemporaryDirectory` e é removido ao terminar ou interromper a
+consulta.
+
+`sql.py` passou a reconhecer as palavras `ORDER`, `BY`, `ASC`, `DESC`,
+`COUNT`, `SUM` e `GROUP`. A árvore sintática continua usando strings para
+colunas simples e representa uma agregação pelo par `(função, coluna)`. Em
+`banco.py`, a análise semântica verifica a existência das colunas, restringe
+`SUM` a `INT` e exige que toda coluna comum de uma consulta agregada esteja no
+`GROUP BY`. `agregacao.py` recebe o plano já validado e calcula a linha de cada
+grupo.
+
+O limite padrão da geração de runs corresponde a quatro páginas de registros.
+Os arquivos temporários guardam somente `INT` e `CHAR`, os dois tipos já
+suportados pelo MiniDB. Não foram acrescentados aliases, `NULL`, expressões
+aritméticas ou execução de `WHERE`, pois esses recursos não fazem parte do
+tópico 6. Os testes forçam lotes de dois registros para provar a criação de
+múltiplas runs e a mesclagem em múltiplas rodadas; também cobrem ordenação
+composta, `ASC`/`DESC`, tabela vazia, agrupamento, erros semânticos e regressão
+dos módulos anteriores.
